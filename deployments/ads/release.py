@@ -30,6 +30,23 @@ ORIGIN = "https://markacentrumacademy.eu"
 ROLLBACK = ops.PRIVATE / "ads-rollback.json"
 
 
+def run_compose(args, phase):
+    # Compose v5 fails with a pipe for stdout and a TTY on stderr.
+    # Keep build logs outside the source tree and out of the web console.
+    env = dict(os.environ, BUILDKIT_PROGRESS="plain", COMPOSE_PROGRESS="plain")
+    print("MCA_ADS_" + phase + "_START", flush=True)
+    with tempfile.NamedTemporaryFile(dir=ops.PRIVATE, prefix="ads-" + phase + "-",
+                                     suffix=".log", delete=False) as log:
+        try:
+            subprocess.run(args, env=env, stdin=subprocess.DEVNULL,
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        except subprocess.CalledProcessError:
+            print("MCA_ADS_" + phase + "_FAILED", Path(log.name).name, flush=True)
+            raise
+    Path(log.name).unlink()
+    print("MCA_ADS_" + phase + "_OK", flush=True)
+
+
 def migrate(apply=False):
     sql = (HERE / "receipt.sql").read_text().strip()
     ops.require(sql.startswith("BEGIN;") and sql.endswith("COMMIT;"), "Expected transactional RPC")
@@ -71,7 +88,7 @@ def deploy(mode):
     if mode == "rollback":
         saved = json.loads(ROLLBACK.read_text())
         ops.require(saved["target"] == str(root), "Refuse rollback over another deployment")
-        ops.run(*saved["command"])
+        run_compose(saved["command"], "RESTORE")
         ops.require(environment_fingerprint() == saved["fingerprint"], "Check rollback configuration")
         print("MCA_ADS_APP_RESTORED")
         return
@@ -114,18 +131,18 @@ def deploy(mode):
         fingerprint = environment_fingerprint()
         up = ["up", "-d", "--no-build", "--no-deps", "--wait", service]
         rollback = previous + up
-        ops.run(*command, "build", service, capture=True)
+        run_compose([*command, "build", service], "BUILD")
         ops.require(ops.inspect_current(APP)[0] == root and environment_fingerprint() == fingerprint,
                     "Active release changed during build")
         migrate(True)
         ROLLBACK.write_text(json.dumps({"target": str(target), "command": rollback, "fingerprint": fingerprint}))
         try:
-            ops.run(*command, *up)
+            run_compose([*command, *up], "SWITCH")
             ops.require(environment_fingerprint() == fingerprint, "Running environment changed")
             smoke(True)
             print("MCA_ADS_INSTALLED HTTP_OK RECEIPT_AUTH_OK")
         except BaseException:
-            ops.run(*rollback)
+            run_compose(rollback, "RESTORE")
             raise
     finally:
         if mode == "check":
