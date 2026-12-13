@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import urllib.error
 from install import install
@@ -25,6 +26,66 @@ APP = "mca-course-test"
 def environment_fingerprint():
     info = json.loads(ops.run("docker", "inspect", APP, capture=True))[0]
     return hashlib.sha256(json.dumps(sorted(info["Config"]["Env"])).encode()).hexdigest()
+
+
+def image_info(tag):
+    return json.loads(ops.run("docker", "image", "inspect", tag, capture=True))[0]
+
+
+def prepare_runtime(compiled, destination):
+    """Keep the live Node runtime and replace only Nitro's generated output."""
+    app = json.loads(ops.run("docker", "inspect", APP, capture=True))[0]
+    current = app["Config"]["Image"]
+    ops.require(re.fullmatch(r"mca-[a-z0-9-]+:[a-zA-Z0-9_.-]+", current)
+                and re.fullmatch(r"mca-ads:ads-[a-zA-Z0-9_.-]+", compiled)
+                and destination == compiled + "-runtime", "Unexpected release tag")
+    base = image_info(current)
+    ops.require(base["Id"] == app["Image"], "Live tag no longer matches running application")
+    candidate = image_info(compiled)
+    for image in (base, candidate):
+        cfg = image["Config"]
+        ops.require(cfg["WorkingDir"] == "/app" and cfg["User"] == "node"
+                    and cfg["Cmd"] == ["node", ".output/server/index.mjs"]
+                    and cfg["Entrypoint"] == ["docker-entrypoint.sh"], "Unknown Nitro image layout")
+    recipe = f"""FROM {compiled} AS bundle
+FROM {current}
+USER root
+RUN rm -rf /app/.output
+COPY --from=bundle --chown=node:node /app/.output/ /app/.output/
+USER node
+"""
+    subprocess.run(["docker", "build", "--network=none", "--progress=plain", "-t", destination, "-"],
+                   input=recipe, text=True, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    final = image_info(destination)
+    ops.require(sorted(final["Config"]["Env"]) == sorted(base["Config"]["Env"])
+                and final["Config"]["User"] == "node", "Runtime image mismatch")
+    print("MCA_ORIGINAL_RUNTIME_OK", flush=True)
+    return final["Id"]
+
+
+def probe_image(tag):
+    """No production credentials, mounted files, published ports or external network."""
+    script = """
+const path = 'http://127.0.0.1:3000/api/academy/checkout';
+for (let retry=0;retry<30;retry++){
+  try { await fetch(path,{signal:AbortSignal.timeout(2000)}); break; }
+  catch { await new Promise(resolve=>setTimeout(resolve,500)); }
+}
+for(const origin of ['https://www.markacentrumacademy.eu','https://markacentrumacademy.eu','https://other.invalid']){
+  const res=await fetch(path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',
+      'X-MCA-Receipt':'00000000-0000-4000-8000-000000000000'},body:'{}',signal:AbortSignal.timeout(5000)});
+  if(origin.endsWith('.invalid')){if(res.status!==403)process.exit(2);}
+  else if(res.status!==401 || (await res.json()).error!=='sign_in_required')process.exit(3);
+}
+"""
+    cid = ops.run("docker", "run", "--rm", "-d", "--network", "none",
+                  "-e", "STRIPE_SECRET_KEY=rk_live_offlinefixture", "-e", "PORT=3000",
+                  tag, capture=True).strip()
+    try:
+        ops.run("docker", "exec", cid, "node", "--input-type=module", "-e", script, capture=True)
+        print("MCA_OFFLINE_RECEIPT_OK", flush=True)
+    finally:
+        subprocess.run(["docker", "stop", "-t", "2", cid], stdout=subprocess.DEVNULL, check=False)
 
 ORIGIN = "https://markacentrumacademy.eu"
 ROLLBACK = ops.PRIVATE / "ads-rollback.json"
@@ -132,12 +193,21 @@ def deploy(mode):
         up = ["up", "-d", "--no-build", "--no-deps", "--wait", service]
         rollback = previous + up
         run_compose([*command, "build", service], "BUILD")
+        compiled = "mca-ads:" + target.name
+        runtime = compiled + "-runtime"
+        verified = prepare_runtime(compiled, runtime)
+        probe_image(verified)
+        updated = json.loads(override.read_text())
+        updated["services"][service]["image"] = runtime
+        override.write_text(json.dumps(updated))
         ops.require(ops.inspect_current(APP)[0] == root and environment_fingerprint() == fingerprint,
                     "Active release changed during build")
         migrate(True)
         ROLLBACK.write_text(json.dumps({"target": str(target), "command": rollback, "fingerprint": fingerprint}))
         try:
             run_compose([*command, *up], "SWITCH")
+            ops.require(ops.run("docker", "inspect", "-f", "{{.Image}}", APP, capture=True).strip()
+                        == verified, "Unexpected running image")
             ops.require(environment_fingerprint() == fingerprint, "Running environment changed")
             smoke(True)
             print("MCA_ADS_INSTALLED HTTP_OK RECEIPT_AUTH_OK")
