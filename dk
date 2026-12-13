@@ -1,0 +1,37 @@
+from pathlib import Path
+import gzip,sys,json,hashlib,re
+base=Path('/srv/marka-course-academy/private/safety15-a7d3fece8de9')
+sys.path.insert(0,str(base))
+import ops
+from deploy import sql,APP,state
+root=ops.inspect_current(APP)[0]/'src'
+print('BASE',root.parent.name)
+rows=[]
+print("BASE FILES", [x.name for x in base.iterdir() if x.suffix in (".py",".gz",".json")])
+for n in ['components/SafetyCourse.tsx','components/SafetyLesson.tsx','lib/safetyPdf.js']:
+ s=(root/n).read_text()
+ print(n,len(s),[s.count(x) for x in ['PL / NL / FR / EN','BookmarkedFrame','readPlace','const data={','de: {','data-mca-sale','Verify certificate',"['pl','nl','fr','en']",'mca_safety_lesson_v15']])
+ if 'Lesson' in n:
+  for l in s.splitlines():
+   if 'locale=' in l or 'unavailable' in l or 'preview' in l:print(l.strip()[:132])
+d=json.loads(sql("""SELECT json_agg(json_build_array(s.position,l.position,t.body,b.title,b.content,st.title,st.description) ORDER BY s.position,l.position) FROM public.stages s JOIN public.courses c ON c.id=s.course_id JOIN public.lessons l ON l.stage_id=s.id LEFT JOIN public.mca_safety_lesson_v15 t ON t.lesson_id=l.id AND t.locale='en' LEFT JOIN public.lesson_translations b ON b.lesson_id=l.id AND b.locale='en' LEFT JOIN public.stage_translations st ON st.stage_id=s.id AND st.locale='en' WHERE c.slug='bezpieczenstwo-na-dachu'"""))
+print('INTRO',d[0][4])
+for i,j,b,*_ in d:
+ if not b:continue
+ if i==9 and j<3:
+  print(b[b.index('<body'):][:525] if '<body' in b else b[b.index('<main'):][:525])
+  continue
+ print(i,j,b.count('\nD='),b.count(';L="EN";'),b.count('L="EN"'))
+ if '\nD=' in b and i in (2,9):
+  x=b.split('\nD=')[1]; obj,n=json.JSONDecoder().raw_decode(x)
+  print(list(obj),len(obj.get('m',[])),x[n:n+50],obj['t'][5])
+ex=json.loads((base/'exam.json').read_text())
+print('EXAM FORMAT',list(ex)[:6] if isinstance(ex,dict) else type(ex),len(ex))
+if isinstance(ex,dict) and 'en' in ex:print('EN',len(ex['en']),list(ex['en'][0]))
+for file,terms in [('routes/lekcja.$lessonId.tsx',['<SafetyLesson','is_free_preview']),('lib/safetyPdf.js',['const l10n','const phrases','Verify certificate','const data=','nl-BE']),('components/SafetyCourse.tsx',['de: {'])]:
+ for l in (root/file).read_text().splitlines():
+  for term in terms:
+   if term in l:
+    ix=l.index(term)
+    print(l[max(0,ix-43):ix+93])
+print(sql("""SELECT concat('QUIZ LANG ',locale,' ',count(*)) FROM public.quiz_question_translations a JOIN public.quiz_questions q ON q.id=a.question_id JOIN public.quizzes z ON z.id=q.quiz_id JOIN public.stages s ON s.id=z.stage_id JOIN public.courses c ON c.id=s.course_id WHERE c.slug='bezpieczenstwo-na-dachu' AND z.is_exam_pool GROUP BY locale;"""))
