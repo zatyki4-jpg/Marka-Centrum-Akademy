@@ -1,0 +1,24 @@
+"""Supply the missing German course card for MCA safety; never overwrite existing translations."""
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path('/srv/marka-course-academy/private/safety15-a7d3fece8de9')))
+from deploy import sql
+q="""BEGIN;
+SET LOCAL lock_timeout='3s';
+SET LOCAL statement_timeout='10s';
+SELECT pg_advisory_xact_lock(hashtext('mca.safety.15'));
+DO $card$
+DECLARE cid uuid; about_de text;
+BEGIN
+ SELECT id INTO STRICT cid FROM public.courses WHERE slug='bezpieczenstwo-na-dachu' AND is_published AND price_cents=5900;
+ SELECT t.content INTO STRICT about_de FROM public.lesson_translations t JOIN public.lessons l ON l.id=t.lesson_id JOIN public.stages s ON s.id=l.stage_id WHERE s.course_id=cid AND t.locale='de' AND l.is_free_preview;
+ IF about_de IS NULL OR length(about_de)<80 THEN RAISE EXCEPTION 'Missing DE preview';END IF;
+ INSERT INTO public.course_translations(course_id,locale,title,description,about)
+ SELECT cid,'de','Sicherheit auf dem Dach','Sicherheit auf dem Dach',about_de
+ WHERE NOT EXISTS (SELECT 1 FROM public.course_translations WHERE course_id=cid AND locale='de');
+ IF (SELECT count(*) FROM public.course_translations WHERE course_id=cid AND locale='de' AND title='Sicherheit auf dem Dach')<>1 THEN RAISE EXCEPTION 'Verify existing translation';END IF;
+END $card$;
+"""
+sql(q+'ROLLBACK;')
+sql(q+'COMMIT;')
+print('MCA_DE_TITLE_OK')
