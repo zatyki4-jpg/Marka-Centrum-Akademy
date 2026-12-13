@@ -24,6 +24,9 @@ def install(root):
     s=server.read_text()
     if 'mca_prepare_checkout' not in s or 'mca_apply_checkout_event' not in (src/'lib/mca-webhook.server.ts').read_text() + (src/'routes/api/stripe/webhook.ts').read_text():
         raise ValueError("Expected Stripe checkout and verified fulfilment")
+    s=once(s,'if (!reqOrigin || reqOrigin !== origin)', '''const www = origin === canonicalOrigin && reqOrigin === "https://www.markacentrumacademy.eu";
+    if (!reqOrigin || (reqOrigin !== origin && !www))''')
+    s=once(s,'const courseUrl = `${origin}/kurs/', 'const courseUrl = `${reqOrigin}/kurs/')
     s=once(s,'    const courseId = await readCourseId(request);','''    const receiptId = request.headers.get("X-MCA-Receipt");
     if (receiptId !== null) return await adsReceipt(request, receiptId);
     const courseId = await readCourseId(request);''')

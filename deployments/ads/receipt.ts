@@ -2,7 +2,7 @@
 async function adsReceipt(request: Request, id: string): Promise<Response> {
   const key = process.env["STRIPE_SECRET_KEY"] ?? "";
   if (
-    request.headers.get("origin") !== canonicalOrigin ||
+    (process.env["MCA_CHECKOUT_ORIGIN"] ?? canonicalOrigin) !== canonicalOrigin ||
     !/^(sk|rk)_live_/.test(key) ||
     !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
   ) {

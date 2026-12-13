@@ -100,6 +100,9 @@ test("server requires authentication, a paid order and matching Stripe evidence"
       }),
     );
   assert.equal((await call({ origin: "https://example.invalid" })).status, 403);
+  assert.equal((await call({ origin: "https://www.markacentrumacademy.eu.fake.invalid" })).status, 403);
+  assert.equal((await call({ origin: "http://www.markacentrumacademy.eu" })).status, 403);
+  assert.equal((await call({ origin: "https://www.markacentrumacademy.eu" })).status, 404);
   assert.equal((await call({ authorization: "" })).status, 401);
   assert.equal((await call({ "x-mca-receipt": "bad" })).status, 400);
   assert.equal((await call()).status, 404);
@@ -245,4 +248,63 @@ test("consent gate, no conversion for a page view, delayed payment, deduplicatio
   });
   assert.doesNotThrow(() => rememberOrder(id));
   assert.equal(preference(), "blocked");
+});
+
+test("each approved web origin keeps the session and order across Stripe", async (t) => {
+  const env = {
+    STRIPE_SECRET_KEY: "rk_" + "live_fixture",
+    SUPABASE_URL: "https://example.invalid",
+    SUPABASE_PUBLISHABLE_KEY: "fixture",
+    SUPABASE_SERVICE_ROLE_KEY: "fixture",
+    MCA_CHECKOUT_ORIGIN: origin,
+    STRIPE_PRICE_BASIC: "price_fixture",
+    STRIPE_PRICE_RENOVATION: "price_other",
+    STRIPE_WEBHOOK_SECRET: "whsec_fixture",
+  };
+  const old = { ...process.env };
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const k of Object.keys(env))
+      if (old[k] === undefined) delete process.env[k];
+      else process.env[k] = old[k];
+  });
+  let host;
+  const url = "https://checkout.stripe.com/c/pay/fixture";
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const path = new URL(input).pathname;
+    if (path === "/auth/v1/user") return Response.json({ id: user });
+    if (path === "/rest/v1/rpc/mca_prepare_checkout")
+      return Response.json({
+        status: "pending",
+        order_id: id,
+        slug: "test-course",
+        session_id: null,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      });
+    if (path === "/rest/v1/rpc/mca_bind_checkout") return Response.json(null);
+    assert.equal(path, "/v1/checkout/sessions");
+    assert.equal(init.body.get("success_url"), host + "/kurs/test-course?mca_payment=return");
+    assert.equal(init.body.get("cancel_url"), host + "/kurs/test-course");
+    return Response.json({
+      id: proof.session,
+      mode: "payment",
+      livemode: true,
+      status: "open",
+      url,
+      client_reference_id: id,
+      currency: "eur",
+      amount_total: 12000,
+      metadata: { course_id: course, user_id: user, mca_order_id: id, integration: "mca_courses_v1" },
+    });
+  });
+  for (host of [origin, "https://www.markacentrumacademy.eu"]) {
+    const res = await checkout(
+      new Request(host + "/api/academy/checkout", {
+        method: "POST",
+        headers: { origin: host, authorization: "Bearer fixture", "content-type": "application/json" },
+        body: JSON.stringify({ courseId: course }),
+      }),
+    );
+    assert.deepEqual(await res.json(), { status: "open", orderId: id, url });
+  }
 });

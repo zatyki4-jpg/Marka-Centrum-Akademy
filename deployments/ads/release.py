@@ -44,22 +44,26 @@ def smoke(active):
         for path in ["/", "/katalog", "/kurs/bitumiczne-dachy-plaskie",
                      "/kurs/renowacja-dachow-plaskich", "/privacy"]:
             with urllib.request.urlopen(host + path, timeout=20) as res:
-                ops.require(res.status == 200 and res.geturl().startswith(ORIGIN + "/"),
+                ops.require(res.status == 200 and res.geturl().startswith((ORIGIN + "/", host + "/")),
                             "Check canonical host or HTTP response")
                 csp = res.headers.get("Content-Security-Policy", "")
                 ops.require(not csp or "googletagmanager.com" in csp or
                             all(d not in csp for d in ("default-src", "script-src")),
                             "Check the website script policy before deploying")
-    if active:
-        req = urllib.request.Request(ORIGIN + "/api/academy/checkout", data=b"{}",
-            headers={"Origin": ORIGIN, "Content-Type": "application/json",
-                     "X-MCA-Receipt": "00000000-0000-4000-8000-000000000000"})
-        try:
-            urllib.request.urlopen(req, timeout=20).close()
-        except urllib.error.HTTPError as e:
-            if e.code == 401 and json.load(e).get("error") == "sign_in_required":
-                return
-        raise ValueError("Receipt authentication check failed")
+        if active:
+            verify_endpoint(host)
+
+
+def verify_endpoint(host):
+    req = urllib.request.Request(host + "/api/academy/checkout", data=b"{}",
+        headers={"Origin": host, "Content-Type": "application/json",
+                 "X-MCA-Receipt": "00000000-0000-4000-8000-000000000000"})
+    try:
+        urllib.request.urlopen(req, timeout=20).close()
+    except urllib.error.HTTPError as e:
+        if e.code == 401 and json.load(e).get("error") == "sign_in_required":
+            return
+    raise ValueError("Receipt authentication check failed")
 
 
 def deploy(mode):

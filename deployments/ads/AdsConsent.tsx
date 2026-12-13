@@ -53,7 +53,11 @@ export function AdsConsent() {
   const token = session?.access_token;
   const eligible = /^\/(?:katalog\/?|kurs\/[a-z0-9-]+\/?)?$/.test(path);
   useEffect(() => {
-    if (location.origin !== "https://markacentrumacademy.eu" || isPlayPurchaseSurface()) return;
+    if (
+      !["https://markacentrumacademy.eu", "https://www.markacentrumacademy.eu"].includes(location.origin) ||
+      isPlayPurchaseSurface()
+    )
+      return;
     const sync = () => setMode(preference());
     sync();
     const changed = () => {
