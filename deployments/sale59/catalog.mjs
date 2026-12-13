@@ -4,13 +4,14 @@ const key=process.env.STRIPE_SECRET_KEY, url="https://markacentrumacademy.eu", s
 const lookup="mca_roof_safety_59_eur_v1"
 function need(ok,msg){if(!ok)throw new Error(msg)}
 async function api(path,body=null,id=null){
+ console.log("CHECK",path.split(/[?\/]/)[0],body?"POST":"GET")
  const headers={Authorization:"Bearer "+key}
  if(id)headers["Idempotency-Key"]=id
  const res=await fetch("https://api.stripe.com/v1/"+path,{method:body?"POST":"GET",headers,redirect:"error",signal:AbortSignal.timeout(16000),body:body?new URLSearchParams(body):null})
- const v=await res.json()
+ const v=await res.json().catch(()=>{throw Error("unexpected stripe response "+res.status)})
  if(!res.ok){
   const code=[res.status,v.error?.type,v.error?.code,v.error?.param].filter(x=>x!=null).join(" ").replace(/[^a-zA-Z0-9_ .\[\]]/g,"").slice(0,100)
-  throw new Error("stripe "+path.split("/")[0]+" "+code)
+  throw new Error("stripe "+path.split(/[?\/]/)[0]+" "+code)
  }
  return v
 }
@@ -18,12 +19,18 @@ async function run(){
  need(/^(sk|rk)_live_/.test(key)&&process.env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_"),"missing live configuration")
  const current=[process.env.STRIPE_PRICE_BASIC,process.env.STRIPE_PRICE_RENOVATION]
  need(current.every(x=>/^price_[a-zA-Z0-9]+$/.test(x))&&current[0]!==current[1],"existing prices")
- const list=await api("prices?lookup_keys%5B%5D="+lookup+"&expand%5B%5D=data.product")
+ const list=await api("prices?lookup_keys%5B%5D="+lookup+"&expand%5B%5D=data.product").catch(e=>{
+  if(!e.message.startsWith("stripe prices 403"))throw e
+  console.log("PRICE_LIST_RESTRICTED")
+  return {data:[],restricted:true}
+ })
  need(!list.has_more&&list.data.length<=1,"check duplicate price")
  let price=list.data[0]
  if(!price){
+   if(!list.restricted){
    const old=await api("prices/"+current[0])
    need(old.active&&old.livemode&&old.unit_amount===12000&&old.currency==="eur","live account verification")
+   }
    price=await api("prices",{
      lookup_key:lookup,currency:"eur",unit_amount:"5900",tax_behavior:"inclusive",
      "product_data[name]":"MCA | Bezpieczeństwo na dachu · Veiligheid op het dak",

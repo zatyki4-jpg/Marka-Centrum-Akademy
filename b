@@ -21,7 +21,7 @@ def main():
    print(f,[s.count(t) for t in terms])
   p=subprocess.run(['docker','exec','-i',APP,'node','--input-type=module','-'],input=(HERE/'catalog.mjs').read_text(),capture_output=True,text=True)
   for line in p.stdout.splitlines():
-   if line.startswith(('PRICE_OK','CATALOG_STOP','ENDPOINT_','LIVE_')): print(line[:170])
+   if line.startswith(('CHECK','PRICE_LIST_RESTRICTED','PRICE_OK','CATALOG_STOP','ENDPOINT_','LIVE_')): print(line[:170])
   match=re.search(r'^PRICE_OK (price_[A-Za-z0-9]+)$',p.stdout,re.M)
   if p.returncode!=0 or not match or 'LIVE_5900_EUR_SESSION_EXPIRED_UNPAID' not in p.stdout:sys.exit('CATALOG_NOT_VERIFIED')
   (private/'mca-safety-price.json').write_text(json.dumps({'id':st['id'],'price':match[1],'amount':5900,'root':str(root)}))
