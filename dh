@@ -1,0 +1,16 @@
+from pathlib import Path
+import gzip,sys,json,hashlib,re
+base=Path('/srv/marka-course-academy/private/safety15-a7d3fece8de9')
+sys.path.insert(0,str(base))
+import ops
+from deploy import sql,APP,state
+root=ops.inspect_current(APP)[0]/'src'
+print('BASE',root.parent.name)
+print(sql("""select concat(table_name, ' ',string_agg(column_name||case when is_nullable='NO' and column_default is null then '*' else '' end,',')) from information_schema.columns where table_schema='public' and (table_name like '%course%translat%' or table_name='courses' or table_name='final_exam_translations') group by table_name;"""))
+if sql("select to_regclass('public.course_translations') is not null")=='t':
+ print(sql("""select left((to_jsonb(t)-'id'-'course_id'-'created_at'-'updated_at')::text,340) from public.course_translations t join public.courses c on t.course_id=c.id where c.slug='bezpieczenstwo-na-dachu'"""))
+for path in list((root/'routes').glob('*kurs*slug*.tsx'))+list((root/'routes').glob('lekcja.*.tsx'))+list((root/'lib').glob('queries.ts')):
+ print(path.name)
+ for j,line in enumerate(path.read_text().splitlines()):
+  if any(k in line for k in ('course.title','course?.title','<h1','course_translations','courseTitle','course.name','course?.name','bezpieczenstwo-na-dachu','courseLabel','stage.title','getCourseTitle')):
+   print(j,line.strip()[:142])
